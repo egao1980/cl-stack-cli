@@ -1,0 +1,2 @@
+# Read by `tiny greet --config tiny.toml`; TINY_GREETING overrides it.
+greeting = "Hi"
