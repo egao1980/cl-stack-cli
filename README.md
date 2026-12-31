@@ -103,7 +103,7 @@ To land in the debugger while developing, call `stack-cli:run` in place of `run-
 - **log-protocol's stream backend, not log4cl or vom.** A terminal program needs lines on standard error; the built-in backend does that with no third-party system. A program that wants appenders adds a backend.
 - **clingon for arguments.** It is cli-protocol's default backend (subcommands, option kinds, completions).
 - **`run-app` returns, `main` exits.** The mapping of conditions to exit codes can be tested in-process.
-- **No encoding glue.** The facade does not touch the encoding of the standard streams: there is no public call for it yet ([process-protocol#72](https://github.com/egao1980/process-protocol/issues/72)). SBCL's standard streams are UTF-8 already.
+- **No standard-stream glue.** The facade does not touch the standard streams or their encoding: there is no public call for it yet ([process-protocol#72](https://github.com/egao1980/process-protocol/issues/72)). SBCL's standard streams are UTF-8 already. On ABCL `*error-output*` is the process's standard output, so log lines and error messages go there until that issue is done; exit codes are the same.
 - **No config glue.** `cl-stack-config` is used as it is. Three gaps a terminal program meets are filed there: a string path with a Windows drive letter ([#19](https://github.com/egao1980/cl-stack-config/issues/19)), the environment layer off SBCL ([#20](https://github.com/egao1980/cl-stack-config/issues/20)), a program with no config file ([#21](https://github.com/egao1980/cl-stack-config/issues/21)).
 - **The entry-point glue should move to cli-protocol.** Ctrl-C, the exit code as a value, `condition-exit-code` and the `name: message` line need only cli-protocol and process-protocol ([cli-protocol#47](https://github.com/egao1980/cli-protocol/issues/47)). When they are there, this facade keeps only what crosses protocols: the log level and the backends.
 
@@ -115,7 +115,7 @@ To land in the debugger while developing, call `stack-cli:run` in place of `run-
 - `run-app` in the image: exit codes, messages, the log level from the option and the environment;
 - the tiny app as a real process in a fresh image of the same Lisp: it starts with every backend set and nothing on standard error, reads arguments, a config file and the environment, logs, runs a child process, and leaves with 0, 1, 2, 3 and 75; on Unix, Ctrl-C (SIGINT) gives 130.
 
-CI runs them on SBCL (Linux, macOS, Windows), CCL and ABCL.
+CI runs them on SBCL (Linux, macOS, Windows), CCL and ABCL. On ABCL the process tests compare the one stream the program wrote to (see above).
 
 ## License
 

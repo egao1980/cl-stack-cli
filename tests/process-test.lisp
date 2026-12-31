@@ -38,12 +38,12 @@ skip when this Lisp has no known launcher."
           (close stream)
           (funcall function (append image (list "--load" (uiop:native-namestring loader))))))))
 
-(defun app-part (error-output)
-  "What the app wrote to standard error: the lines after the marker."
-  (let ((at (search *marker* error-output)))
+(defun app-part (output)
+  "What the app wrote to OUTPUT: the text after the marker, or NIL without one."
+  (let ((at (search *marker* output)))
     (and at
          (string-left-trim '(#\Return #\Newline)
-                           (subseq error-output (+ at (length *marker*)))))))
+                           (subseq output (+ at (length *marker*)))))))
 
 (defun lines (string)
   (remove "" (mapcar (lambda (line) (string-right-trim '(#\Return) line))
@@ -51,54 +51,82 @@ skip when this Lisp has no known launcher."
           :test #'string=))
 
 (defun run-tiny-process (command argv &rest environment)
-  "→ (values exit-code standard-output-lines app-error-lines whole-error-output)."
+  "Run the tiny app on ARGV as a process.
+→ (values exit-code output-lines error-lines merged-p whole-error-output).
+
+The app writes the marker to *ERROR-OUTPUT* when it starts. On most Lisps
+that is the process's standard error: OUTPUT-LINES is all of standard output
+and ERROR-LINES what followed the marker. A Lisp whose *ERROR-OUTPUT* is the
+process's standard output (ABCL, process-protocol#72) gives the marker there:
+MERGED-P is true, OUTPUT-LINES is everything after the marker (the image's
+banner is before it) and ERROR-LINES is NIL."
   (multiple-value-bind (code out err)
       (stack-process:run command
                          :env (cons (format nil "TINY_ARGV=~{~a~^|~}" argv) environment)
                          :output :string :error-output :string
                          :timeout 1500)
-    (values code (lines out) (lines (or (app-part err) "")) err)))
+    (let ((merged (and (app-part out) t)))
+      (values code
+              (lines (if merged (app-part out) out))
+              (lines (or (app-part err) ""))
+              merged
+              err))))
+
+(defun output-is (out err merged expected-out expected-err)
+  "True when the app wrote the lines EXPECTED-OUT to standard output and one
+line holding each string of EXPECTED-ERR to standard error; for a MERGED-P run,
+when the one stream holds exactly those lines."
+  (flet ((all-found (fragments lines)
+           (every (lambda (fragment) (find fragment lines :test #'search)) fragments)))
+    (if merged
+        (and (= (length out) (+ (length expected-out) (length expected-err)))
+             (all-found (append expected-out expected-err) out))
+        (and (equal out expected-out)
+             (= (length err) (length expected-err))
+             (all-found expected-err err)))))
 
 (deftest the-app-starts-with-every-backend-and-no-warning
   (call-with-tiny-command
    (lambda (command)
-     (multiple-value-bind (code out app-err err) (run-tiny-process command '("backends"))
+     (multiple-value-bind (code out app-err merged err)
+         (run-tiny-process command '("backends"))
        (ok (eql code 0))
-       (ok (app-part err) "the image loaded")
-       (ok (= (length out) 3))
-       (dolist (line out)
-         (ng (search "nil" line :test #'char-equal) line))
-       (ok (null app-err) "nothing on standard error")
+       (ok (or merged (app-part err)) "the image loaded")
+       (ok (output-is out app-err merged
+                      '("process: uiop-process-backend"
+                        "arguments: clingon-backend"
+                        "logging: stream-log-backend")
+                      '())
+           "a backend for each, and nothing else written")
        (ng (search "unavailable" err :test #'char-equal))
-       (ng (search "backend* is nil" err :test #'char-equal))))))
+       (ng (search "backend* is nil" err :test #'char-equal))
+       (if merged
+           (skip "this Lisp's *ERROR-OUTPUT* is the process's standard output (process-protocol#72)")
+           (pass "standard error is its own stream"))))))
 
 (deftest the-app-does-its-work
   (call-with-tiny-command
    (lambda (command)
      (testing "arguments, a config file and the environment, a log line"
-       (multiple-value-bind (code out app-err)
+       (multiple-value-bind (code out app-err merged)
            (run-tiny-process command
                              (list "--log-level" "info" "greet" "--name" "Ada"
                                    "--config" (tiny-toml))
                              "TINY_GREETING=Hey")
          (ok (eql code 0))
-         (ok (equal out '("Hey, Ada!")))
-         (ok (= (length app-err) 1))
-         (ok (search "greeting name=Ada" (first app-err)))))
+         (ok (output-is out app-err merged '("Hey, Ada!") '("greeting name=Ada")))))
      (testing "a child process"
-       (multiple-value-bind (code out app-err) (run-tiny-process command '("child"))
+       (multiple-value-bind (code out app-err merged) (run-tiny-process command '("child"))
          (ok (eql code 0))
-         (ok (equal out '("child said: from a child (exit 0)")))
-         (ok (null app-err)))))))
+         (ok (output-is out app-err merged '("child said: from a child (exit 0)") '())))))))
 
 (deftest the-process-exit-code
   (call-with-tiny-command
    (lambda (command)
      (testing "an error: 1 and one line"
-       (multiple-value-bind (code out app-err) (run-tiny-process command '("fail"))
+       (multiple-value-bind (code out app-err merged) (run-tiny-process command '("fail"))
          (ok (eql code 1))
-         (ok (null out))
-         (ok (equal app-err '("tiny: the disk is on fire")))))
+         (ok (output-is out app-err merged '() '("tiny: the disk is on fire")))))
      (testing "an application condition: its own code"
        (ok (eql (run-tiny-process command '("fail" "--busy")) 75)))
      (testing "a usage error: 2"
@@ -118,7 +146,13 @@ skip when this Lisp has no known launcher."
                                               :element-type 'character)))
            (unwind-protect
                 (progn
-                  (ok (string= (read-line (stack-process:stdout process)) "waiting"))
+                  ;; an image may print a banner first
+                  (ok (loop repeat 100
+                            for line = (read-line (stack-process:stdout process) nil)
+                            while line
+                              thereis (string= (string-right-trim '(#\Return) line)
+                                               "waiting"))
+                      "the app is waiting")
                   (stack-process:kill process :signal :int)
                   (ok (eql (stack-process:wait process :timeout 120) 130)))
              (when (stack-process:alive-p process)
