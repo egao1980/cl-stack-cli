@@ -115,7 +115,7 @@ To land in the debugger while developing, call `stack-cli:run` in place of `run-
 - `run-app` in the image: exit codes, messages, the log level from the option and the environment;
 - the tiny app as a real process in a fresh image of the same Lisp: it starts with every backend set and nothing on standard error, reads arguments, a config file and the environment, logs, runs a child process, and leaves with 0, 1, 2, 3 and 75; on Unix, Ctrl-C (SIGINT) gives 130.
 
-CI runs them on SBCL (Linux, macOS, Windows), CCL and ABCL. On ABCL the process tests compare the one stream the program wrote to (see above).
+CI runs them on SBCL (Linux, macOS, Windows), CCL and ABCL. On ABCL the process tests compare the one stream the program wrote to (see above), and the Ctrl-C test is skipped there and on Windows: neither can send SIGINT to a child.
 
 ## License
 
